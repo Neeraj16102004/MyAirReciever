@@ -3,10 +3,12 @@ package com.myairreceiver
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Dialog
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Build
@@ -15,10 +17,12 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.SurfaceView
 import android.view.View
+import android.view.Window
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.myairreceiver.player.VideoSurfaceController
 import com.myairreceiver.receiver.ReceiverPrefs
@@ -46,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var toggleButton: Button
     private lateinit var renameButton: Button
     private lateinit var playerButton: Button
+    private lateinit var helpButton: Button
 
     private var showingPlayer = false
 
@@ -105,6 +110,14 @@ class MainActivity : Activity() {
         )
 
         toggleButton.requestFocus()
+
+        if (!ReceiverPrefs.hasSeenOnboarding(this)) {
+            rootFrame.post {
+                if (!isFinishing) {
+                    showHowToConnectDialog(markSeenOnDismiss = true)
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -218,6 +231,16 @@ class MainActivity : Activity() {
             setOnClickListener { setPlayerVisible(true) }
         }
         buttons.addView(playerButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            rightMargin = dp(16)
+        })
+
+        helpButton = makeTvButton("How to Connect", primary = false).apply {
+            setOnClickListener { showHowToConnectDialog(markSeenOnDismiss = false) }
+        }
+        buttons.addView(helpButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ))
@@ -351,6 +374,116 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun showHowToConnectDialog(markSeenOnDismiss: Boolean) {
+        val deviceName = ReceiverPrefs.getDeviceName(this)
+        val dialog = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(18), dp(24), dp(16))
+            background = roundedRect("#0F172A", "#38BDF8", dp(2), dp(14))
+        }
+
+        val heading = TextView(this).apply {
+            text = "How to Connect Your Mac or Apple Device"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        card.addView(heading)
+
+        val sub = TextView(this).apply {
+            text = "Quick setup guide for $deviceName"
+            setTextColor(Color.parseColor("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        card.addView(sub, verticalParams(topDp = 2, bottomDp = 10))
+
+        val stepsScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+        }
+        val stepsList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val steps = listOf(
+            "1. Same Network" to "Connect this TV/device and your Mac, iPhone, or iPad to the same Wi-Fi or Ethernet network.",
+            "2. Start the Receiver" to "Press \"Start Receiver\" on the home screen and wait until status shows ADVERTISING.",
+            "3. Mac — Screen Mirroring" to "Open Control Center (menu bar top-right) → Screen Mirroring → select \"$deviceName\".",
+            "4. Mac — Audio Only" to "Open Control Center → Sound → choose \"$deviceName\" (or click AirPlay in Music / video apps).",
+            "5. iPhone / iPad" to "Swipe down Control Center → Screen Mirroring → select \"$deviceName\".",
+            "6. TV Remote Tip" to "Press Back to leave fullscreen video. Reopen this guide anytime via \"How to Connect\"."
+        )
+
+        for ((label, detail) in steps) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                background = roundedRect("#111C33", "#1E293B", dp(1), dp(8))
+            }
+            val titleView = TextView(this).apply {
+                text = label
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val bodyView = TextView(this).apply {
+                text = detail
+                setTextColor(Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            }
+            row.addView(titleView)
+            row.addView(bodyView, verticalParams(topDp = 1))
+            stepsList.addView(row, verticalParams(bottomDp = 5))
+        }
+        stepsScroll.addView(stepsList)
+
+        card.addView(
+            stepsScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val gotItBtn = makeTvButton("Got It", primary = true).apply {
+            setOnClickListener {
+                ReceiverPrefs.setHasSeenOnboarding(this@MainActivity, true)
+                dialog.dismiss()
+            }
+        }
+        actionRow.addView(gotItBtn)
+        card.addView(actionRow, verticalParams(topDp = 10))
+
+        val dialogWidth = (resources.displayMetrics.widthPixels * 0.84f)
+            .toInt()
+            .coerceIn(dp(360), dp(860))
+        val maxDialogHeight = (resources.displayMetrics.heightPixels * 0.88f).toInt()
+        dialog.setContentView(
+            card,
+            LinearLayout.LayoutParams(dialogWidth, maxDialogHeight)
+        )
+        dialog.setCancelable(true)
+        dialog.setOnDismissListener {
+            if (markSeenOnDismiss) {
+                ReceiverPrefs.setHasSeenOnboarding(this, true)
+            }
+            if (!showingPlayer) {
+                toggleButton.requestFocus()
+            }
+        }
+        dialog.show()
+        gotItBtn.requestFocus()
     }
 
     private fun makeTvButton(label: String, primary: Boolean): Button {

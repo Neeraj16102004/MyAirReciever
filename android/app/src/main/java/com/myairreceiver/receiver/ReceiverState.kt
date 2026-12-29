@@ -49,6 +49,19 @@ object ReceiverPrefs {
     private const val PREFS_NAME = "myairreceiver_prefs"
     private const val KEY_DEVICE_NAME = "device_name"
     private const val KEY_DEVICE_ID = "device_id"
+    private const val KEY_ONBOARDING_SEEN = "onboarding_seen"
+
+    fun hasSeenOnboarding(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_ONBOARDING_SEEN, false)
+    }
+
+    fun setHasSeenOnboarding(context: Context, seen: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ONBOARDING_SEEN, seen)
+            .apply()
+    }
 
     fun getDeviceName(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
