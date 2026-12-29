@@ -1,0 +1,44 @@
+# Node / JS
+node_modules/
+npm-debug.log*
+yarn-error.log*
+.pnpm-store/
+
+# React Native / Metro
+.metro-health-check*
+*.jsbundle
+*.bundle
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/captures/
+android/.cxx/
+*.apk
+*.aab
+*.keystore
+!debug.keystore
+
+# iOS / macOS
+ios/Pods/
+ios/build/
+ios/*.xcworkspace/xcuserdata/
+ios/*.xcodeproj/xcuserdata/
+ios/*.xcodeproj/project.xcworkspace/xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
+.DS_Store
+
+# Env / Secrets
+.env
+.env.local
+.env.*.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
