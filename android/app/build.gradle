@@ -1,0 +1,63 @@
+plugins {
+    id("com.android.application")
+}
+
+android {
+    namespace = "com.myairreceiver"
+    compileSdk = 37
+    buildToolsVersion = "37.0.0"
+    // NDK r25c is the last NDK supporting Android 4.4.2 (API 19)
+    ndkVersion = "25.2.9519653"
+
+    defaultConfig {
+        applicationId = "com.myairreceiver"
+        // Target HiDPTAndroid_Hi3751V320 (Android 4.4.2 KitKat, API 19, 32-bit armeabi-v7a, 512 MB RAM)
+        minSdk = 19
+        targetSdk = 34
+        versionCode = 1
+        versionName = "0.2.0"
+
+        ndk {
+            abiFilters "armeabi-v7a", "arm64-v8a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_static"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "4.4.5"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+dependencies {
+    // Zero heavy dependencies (no React Native, no AndroidX/AppCompat)
+    // to keep APK size and RAM usage minimal on 512 MB RAM Android 4.4.2 TVs.
+}

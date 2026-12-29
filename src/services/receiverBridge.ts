@@ -84,7 +84,10 @@ export async function updateConfig(
 
 export function subscribeReceiverState(listener: StateListener): () => void {
   if (emitter) {
-    const subscription = emitter.addListener('receiverStateChanged', listener);
+    const subscription = emitter.addListener(
+      'receiverStateChanged',
+      event => listener(event as ReceiverStatus),
+    );
     return () => subscription.remove();
   }
   mockListeners.add(listener);
@@ -97,7 +100,10 @@ export function subscribeStreamStats(
   listener: (stats: StreamStats) => void,
 ): () => void {
   if (emitter) {
-    const subscription = emitter.addListener('streamStats', listener);
+    const subscription = emitter.addListener(
+      'streamStats',
+      event => listener(event as StreamStats),
+    );
     return () => subscription.remove();
   }
   return () => {};

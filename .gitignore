@@ -16,6 +16,8 @@ android/app/build/
 android/local.properties
 android/captures/
 android/.cxx/
+android/app/.cxx/
+android/app/src/main/cpp/third_party/
 *.apk
 *.aab
 *.keystore
@@ -40,5 +42,6 @@ ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 # IDE
 .vscode/
 .idea/
+*.iml
 *.swp
 *.swo
