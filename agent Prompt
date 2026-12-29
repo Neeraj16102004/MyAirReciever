@@ -1,0 +1,6 @@
+ Read CONTEXT.md and AGENTS.md in this repository. This is a clean-room React Native (TypeScript + Android Kotlin
+    native modules) scaffold for a local-network media receiver app. First check my macOS environment (Node,
+    Watchman, JDK 17, Android SDK, and optionally Xcode), then follow CONTEXT.md to bootstrap the React Native CLI
+    tooling around src/ and android/app/src/main/java/com/myairreceiver/{receiver,player}/, wire ReceiverPackage in
+    MainApplication.kt and AndroidManifest.xml, and verify the baseline Android build runs. Before starting M1, ask
+    me the open questions listed at the end of CONTEXT.md.
