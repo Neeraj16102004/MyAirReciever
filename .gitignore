@@ -40,7 +40,8 @@ ios/*.xcodeproj/project.xcworkspace/xcuserdata/
 .env.local
 .env.*.local
 
-# IDE
+# IDE / Git
+.gitignore
 .vscode/
 .idea/
 *.iml
