@@ -4,39 +4,35 @@
 
 ## Project Goal & Hardware Target
 
-Build an **AirPlay screen mirroring receiver app** for Android TV targeting **1080p @ 60 Hz**:
+Build an open-source **AirPlay screen mirroring & audio receiver app** for Android TV targeting **1080p @ 60 Hz**:
 - **Primary device:** `HiDPTAndroid_Hi3751V320` (HiSilicon Hi3751V320 smart TV board)
 - **Typical specs:** **Android 4.4.2 (KitKat, API 19)**, **32-bit `armeabi-v7a`**, **~512 MB RAM**
   - Verify exact props once connected via `adb`:
     `adb shell "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.cpu.abi; free -m"`
-- **User-selected core:** **UxPlay** (`FDH2/UxPlay`, **GPLv3**) compiled via **NDK r25c** with static **OpenSSL 3.0.15 `libcrypto.a`** and static **`libplist`** (pure C).
-- **1080p60 note:** The AirPlay server advertises `1920x1080`, `refreshRate = 60 Hz`, `maxFPS = 60`, and configures hardware `MediaCodec` with `KEY_FRAME_RATE = 60` (`KEY_PRIORITY = 0` & `KEY_OPERATING_RATE = 60` on API 23+). Actual sustained FPS on `HiDPTAndroid_Hi3751V320` depends on the TV board's OMX H.264 decoder ceiling and Wi-Fi throughput; live `WxH • fps • kbps` stats are shown on the overlay.
+- **Core stack:** **UxPlay** (`FDH2/UxPlay`, **GPLv3**) compiled via **NDK r25c** with static **OpenSSL 3.0.15 `libcrypto.a`**, static **`libplist`** (pure C), and Apache-2.0 **`macosforge/alac`** decoder.
+- **License:** Project root includes verbatim GNU **GPL-3.0** [`LICENSE`](./LICENSE).
 
 ## Architecture Overview
 
 ```text
 android/app/src/main/java/com/myairreceiver/
-  ├── MainActivity.kt                D-pad-friendly Android TV UI + auto-fullscreen SurfaceView + live stats overlay
+  ├── MainActivity.kt                D-pad TV UI, header logo, first-launch How to Connect dialog,
+  │                                  fullscreen SurfaceView, refresh-rate mode selection (API 23+)
   ├── receiver/
-  │   ├── ReceiverState.kt           Status enum, snapshot model, TARGET_WIDTH/HEIGHT/FPS (1920x1080@60)
+  │   ├── ReceiverState.kt           Status model, SharedPreferences (incl. onboarding_seen), IPv4 & Hz helpers
   │   ├── AirPlayNativeBridge.kt     JNI wrapper loading libmyairreceiver_native.so
   │   ├── MdnsService.kt             API 19-safe pure-Kotlin mDNS/DNS-SD responder (224.0.0.251:5353)
-  │   │                              broadcasting exact wire TXT records from UxPlay (pk, features, srcvers, etc.)
-  │   └── ReceiverService.kt         Foreground service managing UxPlay + MdnsService + WifiLock lifecycle
+  │   │                              broadcasting exact wire TXT records from UxPlay
+  │   └── ReceiverService.kt         Foreground service managing UxPlay + MdnsService + audio + WifiLock
   └── player/
-      ├── VideoSurfaceController.kt  API 19-safe thread-locked MediaCodec (video/avc + video/hevc, 60 Hz hints)
+      ├── VideoSurfaceController.kt  API 19-safe thread-locked MediaCodec (video/avc + video/hevc, 60 fps pacing)
       └── AudioPlayerController.kt   API 19-safe AudioTrack + MediaCodec (PCM, AAC-LC, AAC-ELD) + dB volume/flush
 
 android/app/src/main/cpp/
   ├── CMakeLists.txt                 Builds plist, llhttp, playfair, fairplay_v2, airplay, alac, myairreceiver_native
   ├── dnssd_android_bridge.c         API 19-safe dnssd backend (avoids <ifaddrs.h> unavailable prior to API 24)
-  ├── uxplay_jni.cpp                 JNI bridge around UxPlay raop_t + Apache-2.0 ALAC decoder + reusable jbyteArrays
-  └── third_party/
-      ├── UxPlay/                    FDH2/UxPlay shallow clone (GPLv3)
-      ├── libplist/                  libimobiledevice/libplist shallow clone (LGPLv2.1+)
-      ├── alac/                      macosforge/alac shallow clone (Apache-2.0) for lossless ct=2 decoding
-      └── openssl-android/           Prebuilt static OpenSSL 3.0.15 libcrypto.a + per-ABI headers
-                                     (armeabi-v7a API 19, arm64-v8a API 21)
+  ├── uxplay_jni.cpp                 JNI bridge around UxPlay raop_t + ALAC decoder + reusable low-GC jbyteArrays
+  └── third_party/                   Gitignored; fetched/built via ./scripts/setup_native_deps.sh
 ```
 
 ## Build & Toolchain Status (macOS)
@@ -44,31 +40,27 @@ android/app/src/main/cpp/
 - **Android SDK:** `~/Library/Android/sdk` (`android-37.0`, `build-tools 37.0.0`, `cmake 4.4.5`).
 - **NDK:** **`25.2.9519653` (NDK r25c)** — required because NDK r26+ dropped API 19.
 - **Gradle / AGP / Kotlin:** Gradle `9.4.1`, AGP `9.2.1` (built-in Kotlin `2.3.21`), `minSdk = 19`, `targetSdk = 34`, `compileSdk = 37`, ABIs: `armeabi-v7a`, `arm64-v8a`.
+- **Current app version:** `0.2.2` (`versionCode = 3`), published as GitHub pre-release `v0.2.2`.
 - **JDK:** Android Studio bundled JBR (`OpenJDK 25.0.4.1`):
   ```bash
+  ./scripts/setup_native_deps.sh
   export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
   export PATH="$JAVA_HOME/bin:$PATH"
   cd android && ./gradlew :app:assembleDebug
   ```
-- **Build output:** `android/app/build/outputs/apk/debug/app-debug.apk` (~4.5 MB, both ABIs).
+- **Reproducible deps:** `scripts/setup_native_deps.sh` pins exact SHAs for `UxPlay`, `libplist`, and `alac`, and builds OpenSSL `3.0.15` `libcrypto.a` per ABI.
 - **Legacy `src/`:** Original React Native scaffold remains unused as historical reference.
 
-## Verification Completed
+## Verified Status (`v0.2.2`)
 
-- Built both `armeabi-v7a` (API 19) and `arm64-v8a` (API 21) `libmyairreceiver_native.so` cleanly with NDK r25c.
-- Verified live on `sdk_google_atv64_arm64` emulator:
-  - `libmyairreceiver_native.so` loads cleanly, generates Ed25519 key in `filesDir/airplay_key.pem`, starts UxPlay RTSP/HTTP server on port `7000`, and starts `MdnsService` with matching TXT bytes.
-  - Verified live `RTSP/1.0 GET /info` via `adb forward tcp:7000 tcp:7000` returns `200 OK` binary plist with `width: 1920`, `height: 1080`, `refreshRate: 0.016666666666666666` (60 Hz), `maxFPS: 60`.
-
-- **AirPlay audio implemented:**
-  - `ct = 1` (PCM 44.1 kHz / 16-bit stereo): direct `AudioTrack` output.
-  - `ct = 2` (ALAC): decoded in native C++ via Apache-2.0 `macosforge/alac` → PCM → `AudioTrack`.
-  - `ct = 4` (AAC-LC) & `ct = 8` (AAC-ELD, screen mirroring audio): decoded via `MediaCodec` (`audio/mp4a-latm`) → `AudioTrack`.
-  - AirPlay dB volume (`-144.0` mute .. `0.0`) mapped to linear gain (`setStereoVolume` on API `< 21`, `setVolume` on API `>= 21`) and `flush` wired.
-  - Both `armeabi-v7a` (API 19) and `arm64-v8a` (API 21) compile cleanly (`BUILD SUCCESSFUL`).
+- **Phone (Motorola Edge 50 Pro, Android 16, `arm64-v8a`):** Real macOS AirPlay screen mirroring **and** audio working end-to-end.
+- **TV Emulator (`sdk_google_atv64_arm64`):** Verified UI, custom logo & TV banner, first-launch **How to Connect** popup + persistence (`onboarding_seen`), D-pad controls, and live `RTSP/1.0 GET /info` returning `1920×1080`, `refreshRate = 1/60`, `maxFPS = 60`.
+- **Universal Release APK (`MyAirReceiver-v0.2.2-universal.apk`):** Binary-verified (`minSdk 19`, `targetSdk 34`, `armeabi-v7a` + `arm64-v8a`, v1/v2/v3 signed, only core Android system `.so` deps).
+- **Smooth 60 fps tuning:** Always advertises standard `60 Hz / maxFPS = 60` to AirPlay senders (avoids non-60Hz throttling), prefers exact 60 Hz display mode multiples (`120 Hz` over `144 Hz`) on API 23+, uses `Surface.setFrameRate(60f, FIXED_SOURCE)` (API 30+), `KEY_LOW_LATENCY` (API 30+), relative PTS normalization, and `releaseOutputBuffer(index, renderTimeNs)` pacing (API 21+). Enabled `clientFPSdata = 1` for sender FPS logs.
+- **Callbacks:** Registered `cb_conn_feedback` (fixes ~2s heartbeat `SIGSEGV`) plus safe non-auth callback stubs.
 
 ## Next Milestones
 
-- **Verify audio + mirroring on phone & `HiDPTAndroid_Hi3751V320` TV:** Test macOS Screen Mirroring audio (AAC-ELD) and AirPlay music/audio-only (ALAC), checking `AudioPlayerController` / `UxPlayJNI` logs and actual `WxH • fps • kbps` on the TV board.
+- **Physical `HiDPTAndroid_Hi3751V320` test:** Install `v0.2.2` on the real TV board, confirm exact API/ABI/RAM via `adb`, test macOS Screen Mirroring (check `AAC-ELD` profile `39` support on KitKat OMX and real sustained FPS) and AirPlay music (`ALAC`).
 - **MdnsService MTU hardening:** Split `_airplay._tcp` and `_raop._tcp` into two UDP packets (or add DNS name compression) so long TV names never approach the 1500-byte MTU on picky routers.
-- **Optional A/V sync & cleanup:** Tune audio/video latency offset if needed after real-TV testing; optionally remove unused `ndk/28.2.13676358` + `node_modules/` if disk space runs low.
+- **Production signing & cleanup:** Switch release signing from debug keystore to a private keystore (out of git) when moving past pre-releases; optionally remove unused root RN files (`package-lock.json`, etc.) and `agent Prompt`.

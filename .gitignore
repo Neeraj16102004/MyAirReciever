@@ -18,6 +18,7 @@ android/captures/
 android/.cxx/
 android/app/.cxx/
 android/app/src/main/cpp/third_party/
+releases/
 *.apk
 *.aab
 *.keystore
