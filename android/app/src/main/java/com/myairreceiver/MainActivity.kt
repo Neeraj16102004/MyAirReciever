@@ -21,6 +21,7 @@ import android.view.Window
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -146,20 +147,42 @@ class MainActivity : Activity() {
             setPadding(pad, dp(28), pad, dp(28))
         }
 
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val logoView = ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }
+        headerRow.addView(
+            logoView,
+            LinearLayout.LayoutParams(dp(56), dp(56)).apply {
+                rightMargin = dp(16)
+            }
+        )
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
         val title = TextView(this).apply {
             text = getString(R.string.app_name)
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
             typeface = Typeface.DEFAULT_BOLD
         }
-        layout.addView(title)
+        titleCol.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "Android TV AirPlay Receiver (Clean-Room • API 19+)"
+            text = "Android TV AirPlay Receiver (API 19+ • 1080p60)"
             setTextColor(Color.parseColor("#94A3B8"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         }
-        layout.addView(subtitle, verticalParams(topDp = 4, bottomDp = 22))
+        titleCol.addView(subtitle, verticalParams(topDp = 2))
+
+        headerRow.addView(titleCol)
+        layout.addView(headerRow, verticalParams(bottomDp = 22))
 
         // Status card
         val card = LinearLayout(this).apply {
