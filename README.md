@@ -90,7 +90,7 @@ On first launch, the app displays a D-pad-friendly **How to Connect** popup (reo
 | Target | Architecture / API | Status |
 | --- | --- | --- |
 | **Low-RAM Android TV (720p panel, ~512 MB RAM)** | `armeabi-v7a` (Android 4.4.2 / API 19) | Verified: Auto `1280×720` display, `dropIn=0` smooth mirroring |
-| **Android Phone (Motorola Edge 50 Pro)** | `arm64-v8a` (Android 16) | Verified: Mac screen mirroring + audio working *(tested prior to latest smoothness commit)* |
+| **Android Phone** | `arm64-v8a` (Android 16) | Verified: Mac screen mirroring + audio working *(tested prior to latest smoothness commit)* |
 | **Android TV Emulator (`sdk_google_atv64_arm64`)** | `arm64-v8a` (Android 16) | Verified: UI, onboarding popup, logo, RTSP `/info` response |
 
 ### Known Limitations
