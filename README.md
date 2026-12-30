@@ -23,18 +23,23 @@
 
 ## Features
 
-- **AirPlay Screen Mirroring (1080p60 target):** Uses `UxPlay`'s protocol core compiled with **NDK r25c**, decoded via hardware `MediaCodec` (`video/avc` / `video/hevc`) onto a fullscreen `SurfaceView`.
+- **AirPlay Screen Mirroring (up to 4K, hardware decoder dependent):** Uses `UxPlay`'s protocol core compiled with **NDK r25c**, decoded via hardware `MediaCodec` (`video/avc` / `video/hevc`) onto a fullscreen `SurfaceView`.
+- **Manual &amp; Auto Display Settings:**
+  - **Auto (Detect TV)** matches your TV/device's real panel resolution (snapping `1366×768` panels to `1360×768` for 16-pixel H.264 alignment).
+  - Manual presets: **`480p`**, **`540p`**, **`720p`**, **`768p (1360×768)`**, **`1080p`**, **`1440p`**, and **`4K`**.
+  - **`60 fps` / `30 fps`** toggle (`30 fps` improves sharpness on slower Wi-Fi) and **`Fit (Keep Aspect)` / `Fill (Stretch)`** scaling.
 - **AirPlay Audio:**
   - **PCM (`ct=1`)** → direct `AudioTrack` (`44.1 kHz / 16-bit / stereo`)
   - **ALAC (`ct=2`)** → native Apple `ALACDecoder` (Apache-2.0) → `AudioTrack`
   - **AAC-LC (`ct=4`) &amp; AAC-ELD (`ct=8`)** → `MediaCodec` (`audio/mp4a-latm`) → `AudioTrack`
   - AirPlay dB volume control (`-144 dB` mute to `0 dB`) and flush support
 - **API 19-Safe mDNS Discovery:** Pure-Kotlin UDP multicast responder (`224.0.0.251:5353`) with `WifiManager.MulticastLock`, broadcasting exact wire TXT records from `UxPlay` for `_airplay._tcp` and `_raop._tcp` (avoids `NsdManager.setAttribute()`, which requires API 21+).
-- **Smooth 60 fps &amp; High-Refresh Display Handling:**
-  - Always advertises standard `1920×1080 @ 60 Hz` (`maxFPS = 60`) to AirPlay senders.
-  - On API 23+ high-refresh displays (e.g., `120 Hz` / `144 Hz`), prefers the highest exact multiple of `60 Hz` (`120 Hz` over `144 Hz`) for judder-free pacing.
-  - Uses `Surface.setFrameRate(60f, FIXED_SOURCE)` (API 30+), `KEY_LOW_LATENCY` (API 30+), relative PTS normalization (API 19 OMX safety), and `releaseOutputBuffer(index, renderTimeNs)` pacing (API 21+).
-- **Lightweight Android TV UX:** Zero React Native, Jetpack Compose, or AndroidX runtime bloat (~4.2 MB universal APK). Includes custom logo &amp; TV banner, D-pad-navigable controls, Leanback launcher support, first-launch **How to Connect** guide popup, live `WxH • fps • Hz • kbps` overlay, and foreground service persistence.
+- **Smooth Playback &amp; High-Refresh Display Handling:**
+  - Dedicated `VideoOutputDrainer` thread (`THREAD_PRIORITY_DISPLAY`) keeps UxPlay's TCP receive thread unblocked; retries `MediaCodec` input up to `200 ms` to avoid dropping H.264 reference frames during motion.
+  - On API 19–20, releases decoded buffers immediately to prevent OMX output-buffer starvation; on API 21+, uses `releaseOutputBuffer(index, renderTimeNs)` pacing.
+  - On API 23+ high-refresh displays (e.g., `120 Hz` / `144 Hz`), prefers the highest exact multiple of `60 Hz` (`120 Hz` over `144 Hz`) for judder-free pacing, with `Surface.setFrameRate(..., FIXED_SOURCE)` and `KEY_LOW_LATENCY` on API 30+.
+  - Auto-hides the streaming HUD overlay after `4s` (press **OK / Up / Down / Menu** to peek) so `SurfaceFlinger` stays on the hardware video overlay.
+- **Lightweight Android TV UX:** Zero React Native, Jetpack Compose, or AndroidX runtime bloat (~4.2 MB universal APK). Includes custom logo &amp; TV banner, D-pad-navigable controls, Leanback launcher support, first-launch **How to Connect** guide popup, background service startup, and foreground service persistence.
 
 ---
 
@@ -55,7 +60,7 @@ Verify checksum (macOS/Linux):
 shasum -a 256 -c SHA256SUMS.txt
 ```
 
-> **Note:** Pre-release APKs are currently signed with the project's debug keystore for easy sideloading, so Android / Play Protect may display an unknown-app prompt.
+> **Note:** Pre-release APKs are currently signed with a debug keystore for easy sideloading, so Android / Play Protect may display an unknown-app prompt. Future releases should stick to one consistent keystore so users can upgrade in place without uninstalling.
 
 ---
 
@@ -64,24 +69,37 @@ shasum -a 256 -c SHA256SUMS.txt
 On first launch, the app displays a D-pad-friendly **How to Connect** popup (reopen anytime via the **How to Connect** button).
 
 1. **Same Network:** Connect your Android TV/device and your Mac, iPhone, or iPad to the same Wi-Fi or Ethernet subnet.
-2. **Start Receiver:** Open **MyAirReceiver**, press **Start Receiver**, and wait until status shows **`ADVERTISING`**.
-3. **Mac — Screen Mirroring:** Open **Control Center** (menu bar top-right) → **Screen Mirroring** → select **`MyAirReceiver TV`** (or your custom name via **Rename TV**).
-4. **Mac — Audio Only:** Open **Control Center** → **Sound** → choose **`MyAirReceiver TV`** (or use the AirPlay icon in Music / video apps).
-5. **iPhone / iPad:** Swipe down **Control Center** → **Screen Mirroring** → select **`MyAirReceiver TV`**.
-6. **TV Remote:** Press **Back** to return from fullscreen video.
+2. **Display Settings (optional):** Open **Display** to keep **Auto (Detect TV)** or manually choose a resolution (`480p`–`4K`), frame rate (`60 fps` / `30 fps`), and scaling (`Fit` / `Fill`).
+3. **Start Receiver:** Press **Start Receiver**, and wait until status shows **`ADVERTISING`**.
+4. **Mac — Screen Mirroring:** Open **Control Center** (menu bar top-right) → **Screen Mirroring** → select **`MyAirReceiver TV`** (or your custom name via **Rename TV**).
+5. **Mac — Audio Only:** Open **Control Center** → **Sound** → choose **`MyAirReceiver TV`** (or use the AirPlay icon in Music / video apps).
+6. **iPhone / iPad:** Swipe down **Control Center** → **Screen Mirroring** → select **`MyAirReceiver TV`**.
+7. **TV Remote:** During fullscreen playback, press **OK / Up / Down / Menu** to peek stats and **Back** to return home.
 
 ---
 
-## Compatibility Status
+## Compatibility
 
+### Supported
+- **Android versions:** **Android 4.4 (API 19)** through modern Android (`minSdk = 19`, `targetSdk = 34`).
+- **CPUs (ABIs):** `armeabi-v7a` (32-bit ARM) and `arm64-v8a` (64-bit ARM) — covers almost all real Android TVs, boxes, phones, and tablets.
+- **Displays:** **Auto (Detect TV)** plus manual **`480p`**, **`540p`**, **`720p`**, **`768p (1360×768)`**, **`1080p`**, **`1440p`**, and **`4K`** presets, **`30 / 60 fps`**, and **`Fit / Fill`** scaling.
+- **Audio &amp; Video:** H.264 (and H.265 where a hardware decoder is present), plus **PCM**, **ALAC**, **AAC-LC**, and **AAC-ELD** audio.
+
+### Tested Targets
 | Target | Architecture / API | Status |
 | --- | --- | --- |
-| **Android Phone (Motorola Edge 50 Pro)** | `arm64-v8a` (Android 16) | Verified: Mac screen mirroring + audio working |
-| **Android TV Emulator (`sdk_google_atv64_arm64`)** | `arm64-v8a` (Android 16) | Verified: UI, onboarding popup, logo, RTSP `/info` `1920×1080 @ 60 Hz` |
-| **`HiDPTAndroid_Hi3751V320` TV (primary target)** | `armeabi-v7a` (Android 4.4.2 / API 19, ~512 MB RAM) | Binary-verified (`minSdk 19`, v1 JAR signing, NDK r25c); live hardware test pending |
-| **x86 / x86_64 devices** | `x86` / `x86_64` | Not included in current universal APK |
+| **Low-RAM Android TV (720p panel, ~512 MB RAM)** | `armeabi-v7a` (Android 4.4.2 / API 19) | Verified: Auto `1280×720` display, `dropIn=0` smooth mirroring |
+| **Android Phone (Motorola Edge 50 Pro)** | `arm64-v8a` (Android 16) | Verified: Mac screen mirroring + audio working *(tested prior to latest smoothness commit)* |
+| **Android TV Emulator (`sdk_google_atv64_arm64`)** | `arm64-v8a` (Android 16) | Verified: UI, onboarding popup, logo, RTSP `/info` response |
 
-> **Hardware note:** Actual sustained FPS on `HiDPTAndroid_Hi3751V320` depends on that TV board's OMX H.264 decoder and Wi-Fi throughput. macOS/iOS AirPlay senders also use variable frame rate (dropping below 60 fps on static screens).
+### Known Limitations
+- **x86 / x86_64 devices** (rare Intel Atom TV boxes/tablets and x86 emulators): Not included in `abiFilters`.
+- **Android 4.3 and older (API ≤ 18):** Unsupported (`minSdk = 19`).
+- **4K / H.265 presets:** Depend on the receiving device's hardware decoder.
+- **DRM apps (Apple TV+, Netflix, etc.):** Blocked by AirPlay/HDCP itself, not the app.
+- **Network / emulators:** Both devices must share a LAN with multicast (`224.0.0.251:5353`) allowed (emulators behind NAT and guest Wi-Fi with AP isolation block discovery).
+- **Other SoCs &amp; senders:** Amlogic, MediaTek, Realtek, and Rockchip TVs, as well as physical iPhone/iPad senders, have not yet been tested directly.
 
 ---
 
@@ -89,20 +107,20 @@ On first launch, the app displays a D-pad-friendly **How to Connect** popup (reo
 
 ```text
 android/app/src/main/java/com/myairreceiver/
-  ├── MainActivity.kt                D-pad TV UI, header logo, onboarding dialog, fullscreen SurfaceView
+  ├── MainActivity.kt                D-pad TV UI, Display Settings dialog, onboarding, fullscreen SurfaceView
   ├── receiver/
-  │   ├── ReceiverState.kt           Status model, SharedPreferences, IPv4 & refresh-rate helpers
+  │   ├── ReceiverState.kt           Status model, DisplayPreset/ScalingMode prefs, IPv4 & refresh-rate helpers
   │   ├── AirPlayNativeBridge.kt     JNI wrapper around libmyairreceiver_native.so
   │   ├── MdnsService.kt             API 19-safe UDP multicast responder (224.0.0.251:5353)
-  │   └── ReceiverService.kt         Foreground service hosting UxPlay, mDNS, audio, and WifiLock
+  │   └── ReceiverService.kt         Foreground service hosting UxPlay, mDNS, audio, and background executor
   └── player/
-      ├── VideoSurfaceController.kt  Hardware MediaCodec H.264/H.265 decoder with 60 fps pacing
+      ├── VideoSurfaceController.kt  Hardware MediaCodec H.264/H.265 decoder with async drain & pacing
       └── AudioPlayerController.kt   AudioTrack + MediaCodec AAC-LC/AAC-ELD audio player
 
 android/app/src/main/cpp/
   ├── CMakeLists.txt                 Builds plist, llhttp, playfair, fairplay_v2, airplay, alac, JNI
   ├── dnssd_android_bridge.c         API 19-safe dnssd backend (avoids <ifaddrs.h> prior to API 24)
-  └── uxplay_jni.cpp                 JNI bridge + ALAC decoder + reusable low-GC buffers
+  └── uxplay_jni.cpp                 JNI bridge + ALAC decoder + thread priority + reusable low-GC buffers
 
 android/app/src/main/res/
   ├── drawable-xhdpi/tv_banner.png   Android TV Leanback banner (320×180)
@@ -145,12 +163,13 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ## Troubleshooting
 
 - **Android Emulator not visible on Mac:** Default QEMU user-mode NAT (`10.0.2.15`) blocks multicast mDNS (`224.0.0.251:5353`) and inbound LAN traffic. Test AirPlay discovery and streaming on a physical Android TV or phone on the same Wi-Fi/Ethernet subnet.
+- **Blurry or stuttery mirroring on older TVs:** Open **Display** and pick the TV's native resolution (e.g., `Auto` or `720p HD`), keep **Scale** on **`Fit (Aspect)`**, try **`30 fps (Sharper)`**, and prefer a **5 GHz Wi-Fi router** or **Ethernet** over a 2.4 GHz phone hotspot.
 - **`Unable to locate a Java Runtime` when running `./gradlew`:** Set `JAVA_HOME` to Android Studio's bundled JBR (see step 2 above) or install JDK 17+.
 - **Opening in Android Studio:** Open the **`android/`** subdirectory directly (**File → Open → `android/`**) rather than the repo root so Gradle syncs properly.
-- **Target TV diagnostics (`HiDPTAndroid_Hi3751V320`):**
+- **Device &amp; display diagnostics:**
   ```bash
-  adb shell "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.cpu.abi; free -m"
-  adb shell dumpsys display | grep -E "mActiveMode|renderFrameRate"
+  adb shell "getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.cpu.abi; wm size"
+  adb shell dumpsys display | grep -E "mActiveMode|DisplayInfo"
   ```
 - **Live streaming logs:**
   ```bash
