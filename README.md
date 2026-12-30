@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Neeraj16102004/MyAirReciever/releases/latest">
-    <img src="https://img.shields.io/badge/release-v0.2.2-38BDF8?style=flat-square" alt="Latest Release v0.2.2" />
+    <img src="https://img.shields.io/badge/release-v0.2.3-38BDF8?style=flat-square" alt="Latest Release v0.2.3" />
   </a>
   <img src="https://img.shields.io/badge/Android-4.4.2%2B%20(API%2019%2B)-3DDC84?style=flat-square" alt="Android 4.4.2+ (API 19+)" />
   <img src="https://img.shields.io/badge/ABIs-armeabi--v7a%20%7C%20arm64--v8a-0EA5E9?style=flat-square" alt="ABIs" />
@@ -45,14 +45,14 @@
 
 ## Download &amp; Install
 
-Download the latest universal APK (`armeabi-v7a` API 19 + `arm64-v8a` API 21) from the **[Releases page](https://github.com/Neeraj16102004/MyAirReciever/releases/tag/v0.2.2)**:
+Download the latest universal APK (`armeabi-v7a` API 19 + `arm64-v8a` API 21) from the **[Releases page](https://github.com/Neeraj16102004/MyAirReciever/releases/tag/v0.2.3)**:
 
-- `MyAirReceiver-v0.2.2-universal.apk` (`4.2 MB`, v1/v2/v3 signed for sideloading on Android 4.4.2+)
+- `MyAirReceiver-v0.2.3-universal.apk` (`4.2 MB`, v1/v2/v3 signed for sideloading on Android 4.4.2+)
 - `SHA256SUMS.txt`
 
 Install via ADB:
 ```bash
-adb install -r MyAirReceiver-v0.2.2-universal.apk
+adb install -r MyAirReceiver-v0.2.3-universal.apk
 ```
 
 Verify checksum (macOS/Linux):
