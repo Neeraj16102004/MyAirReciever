@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.Window
@@ -26,10 +27,12 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.myairreceiver.player.VideoSurfaceController
+import com.myairreceiver.receiver.DisplayPreset
 import com.myairreceiver.receiver.ReceiverPrefs
 import com.myairreceiver.receiver.ReceiverService
 import com.myairreceiver.receiver.ReceiverSnapshot
 import com.myairreceiver.receiver.ReceiverStatus
+import com.myairreceiver.receiver.ScalingMode
 
 /**
  * Lightweight, D-pad-friendly Android TV launcher activity.
@@ -44,16 +47,27 @@ class MainActivity : Activity() {
     private lateinit var surfaceView: SurfaceView
     private var videoController: VideoSurfaceController? = null
 
+    private lateinit var subtitleText: TextView
     private lateinit var statusBadge: TextView
     private lateinit var statusDetail: TextView
     private lateinit var deviceInfoText: TextView
+    private lateinit var hintText: TextView
     private lateinit var playerOverlay: TextView
     private lateinit var toggleButton: Button
+    private lateinit var displayButton: Button
     private lateinit var renameButton: Button
     private lateinit var playerButton: Button
     private lateinit var helpButton: Button
 
     private var showingPlayer = false
+    private var lastVideoWidth = 0
+    private var lastVideoHeight = 0
+    private var isStreamingNow = false
+    private val hideOverlayRunnable = Runnable {
+        if (showingPlayer && isStreamingNow) {
+            playerOverlay.visibility = View.GONE
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,6 +105,11 @@ class MainActivity : Activity() {
         ReceiverService.videoListener = object : ReceiverService.VideoListener {
             override fun onVideoConfig(isH265: Boolean, width: Int, height: Int) {
                 videoController?.configureStream(isH265, width, height)
+                runOnUiThread {
+                    lastVideoWidth = width
+                    lastVideoHeight = height
+                    applySurfaceLayout()
+                }
             }
 
             override fun onVideoFrame(data: ByteArray, length: Int, isH265: Boolean, ptsUs: Long) {
@@ -99,14 +118,24 @@ class MainActivity : Activity() {
 
             override fun onVideoReset() {
                 videoController?.reset()
+                runOnUiThread {
+                    lastVideoWidth = 0
+                    lastVideoHeight = 0
+                    applySurfaceLayout()
+                }
             }
         }
+        val initialDisplay = ReceiverPrefs.resolveDisplayConfig(this)
         renderSnapshot(
             ReceiverService.currentSnapshot.copy(
                 deviceName = ReceiverPrefs.getDeviceName(this),
                 deviceId = ReceiverPrefs.getOrCreateDeviceId(this),
                 ipAddress = ReceiverPrefs.getPrimaryIpv4Address() ?: "Unavailable",
-                displayRefreshHz = ReceiverPrefs.getTargetRefreshRateHz(this)
+                displayRefreshHz = ReceiverPrefs.getTargetRefreshRateHz(this),
+                targetWidth = initialDisplay.width,
+                targetHeight = initialDisplay.height,
+                targetFps = initialDisplay.fps,
+                scalingMode = initialDisplay.scalingMode
             )
         )
 
@@ -122,11 +151,26 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        playerOverlay.removeCallbacks(hideOverlayRunnable)
         ReceiverService.stateListener = null
         ReceiverService.videoListener = null
         videoController?.release()
         videoController = null
         super.onDestroy()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (showingPlayer && isStreamingNow &&
+            (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+                keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+                keyCode == KeyEvent.KEYCODE_MENU)
+        ) {
+            showOverlayTemporarily()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     @Deprecated("Deprecated in Java")
@@ -174,12 +218,12 @@ class MainActivity : Activity() {
         }
         titleCol.addView(title)
 
-        val subtitle = TextView(this).apply {
-            text = "Android TV AirPlay Receiver (API 19+ • 1080p60)"
+        subtitleText = TextView(this).apply {
+            text = "Android TV AirPlay Receiver (API 19+)"
             setTextColor(Color.parseColor("#94A3B8"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         }
-        titleCol.addView(subtitle, verticalParams(topDp = 2))
+        titleCol.addView(subtitleText, verticalParams(topDp = 2))
 
         headerRow.addView(titleCol)
         layout.addView(headerRow, verticalParams(bottomDp = 22))
@@ -205,8 +249,9 @@ class MainActivity : Activity() {
         }
         card.addView(statusDetail, verticalParams(topDp = 6))
 
+        val (rawW, rawH) = ReceiverPrefs.getRawDetectedDisplaySize(this)
         deviceInfoText = TextView(this).apply {
-            text = "Device: ${Build.MODEL} • Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • ABI: ${ReceiverPrefs.getDeviceAbiSummary()}"
+            text = "Device: ${Build.MODEL} • Screen: ${rawW}×${rawH} • Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) • ABI: ${ReceiverPrefs.getDeviceAbiSummary()}"
             setTextColor(Color.parseColor("#64748B"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         }
@@ -223,7 +268,7 @@ class MainActivity : Activity() {
             gravity = Gravity.START
         }
 
-        toggleButton = makeTvButton("Start Receiver", primary = true).apply {
+        toggleButton = makeTvButton("Start Receiver", primary = true, compact = true).apply {
             setOnClickListener {
                 val running = ReceiverService.currentSnapshot.status != ReceiverStatus.IDLE
                 if (running) {
@@ -237,30 +282,40 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            rightMargin = dp(16)
+            rightMargin = dp(10)
         })
 
-        renameButton = makeTvButton("Rename TV", primary = false).apply {
+        displayButton = makeTvButton("Display", primary = false, compact = true).apply {
+            setOnClickListener { showDisplaySettingsDialog() }
+        }
+        buttons.addView(displayButton, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            rightMargin = dp(10)
+        })
+
+        renameButton = makeTvButton("Rename TV", primary = false, compact = true).apply {
             setOnClickListener { showRenameDialog() }
         }
         buttons.addView(renameButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            rightMargin = dp(16)
+            rightMargin = dp(10)
         })
 
-        playerButton = makeTvButton("Video Surface", primary = false).apply {
+        playerButton = makeTvButton("Video Surface", primary = false, compact = true).apply {
             setOnClickListener { setPlayerVisible(true) }
         }
         buttons.addView(playerButton, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            rightMargin = dp(16)
+            rightMargin = dp(10)
         })
 
-        helpButton = makeTvButton("How to Connect", primary = false).apply {
+        helpButton = makeTvButton("How to Connect", primary = false, compact = true).apply {
             setOnClickListener { showHowToConnectDialog(markSeenOnDismiss = false) }
         }
         buttons.addView(helpButton, LinearLayout.LayoutParams(
@@ -270,12 +325,12 @@ class MainActivity : Activity() {
 
         layout.addView(buttons, verticalParams(topDp = 24))
 
-        val hint = TextView(this).apply {
-            text = "Target: 1920x1080 @ 60 Hz (UxPlay core + hardware MediaCodec). Press Back from Video Surface to return."
+        hintText = TextView(this).apply {
+            text = "Blurry image? Open \"Display\" to match your TV resolution or try 30 fps. Press Back from Video Surface to return."
             setTextColor(Color.parseColor("#64748B"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         }
-        layout.addView(hint, verticalParams(topDp = 18))
+        layout.addView(hintText, verticalParams(topDp = 18))
 
         return layout
     }
@@ -284,20 +339,28 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
+        val initialDisplay = ReceiverPrefs.resolveDisplayConfig(this)
         surfaceView = SurfaceView(this)
         videoController = VideoSurfaceController(surfaceView).apply {
             setTargetRefreshRate(ReceiverPrefs.getTargetRefreshRateHz(this@MainActivity))
+            setTargetFrameRate(initialDisplay.fps)
         }
         frame.addView(
             surfaceView,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER
             )
         )
+        frame.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                applySurfaceLayout()
+            }
+        }
 
         playerOverlay = TextView(this).apply {
-            text = "Waiting for AirPlay video stream (1080p60+ target)… Press Back to return"
+            text = "Waiting for AirPlay video stream… Press Back to return"
             setTextColor(Color.parseColor("#CCFFFFFF"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -316,12 +379,54 @@ class MainActivity : Activity() {
         return frame
     }
 
+    private fun applySurfaceLayout() {
+        val parentW = playerContainer.width
+        val parentH = playerContainer.height
+        val mode = ReceiverPrefs.getScalingMode(this)
+        val lp = surfaceView.layoutParams as? FrameLayout.LayoutParams ?: return
+        val newW: Int
+        val newH: Int
+        if (mode == ScalingMode.FIT && lastVideoWidth > 0 && lastVideoHeight > 0 && parentW > 0 && parentH > 0) {
+            val videoAspect = lastVideoWidth.toFloat() / lastVideoHeight.toFloat()
+            val parentAspect = parentW.toFloat() / parentH.toFloat()
+            if (videoAspect > parentAspect) {
+                newW = parentW
+                newH = (parentW / videoAspect).toInt().coerceIn(1, parentH)
+            } else {
+                newH = parentH
+                newW = (parentH * videoAspect).toInt().coerceIn(1, parentW)
+            }
+        } else {
+            newW = FrameLayout.LayoutParams.MATCH_PARENT
+            newH = FrameLayout.LayoutParams.MATCH_PARENT
+        }
+        if (lp.width != newW || lp.height != newH || lp.gravity != Gravity.CENTER) {
+            lp.width = newW
+            lp.height = newH
+            lp.gravity = Gravity.CENTER
+            surfaceView.layoutParams = lp
+        }
+    }
+
+    private fun showOverlayTemporarily() {
+        playerOverlay.removeCallbacks(hideOverlayRunnable)
+        playerOverlay.visibility = View.VISIBLE
+        if (isStreamingNow) {
+            playerOverlay.postDelayed(hideOverlayRunnable, OVERLAY_AUTO_HIDE_MS)
+        }
+    }
+
     private fun setPlayerVisible(visible: Boolean) {
         showingPlayer = visible
         homeContainer.visibility = if (visible) View.GONE else View.VISIBLE
         playerContainer.visibility = if (visible) View.VISIBLE else View.GONE
         applyDisplayRefreshMode(visible)
-        if (!visible) {
+        if (visible) {
+            playerContainer.post { applySurfaceLayout() }
+            showOverlayTemporarily()
+        } else {
+            playerOverlay.removeCallbacks(hideOverlayRunnable)
+            playerOverlay.visibility = View.VISIBLE
             playerButton.requestFocus()
         }
     }
@@ -340,6 +445,33 @@ class MainActivity : Activity() {
 
     private fun renderSnapshot(snapshot: ReceiverSnapshot) {
         val isActive = snapshot.status != ReceiverStatus.IDLE
+        val wasStreaming = isStreamingNow
+        isStreamingNow = snapshot.status == ReceiverStatus.STREAMING
+        val displayConfig = ReceiverPrefs.resolveDisplayConfig(this)
+        val hz = snapshot.displayRefreshHz.coerceAtLeast(ReceiverSnapshot.MIN_TARGET_HZ)
+        val targetW = if (isActive && snapshot.targetWidth > 0) snapshot.targetWidth else displayConfig.width
+        val targetH = if (isActive && snapshot.targetHeight > 0) snapshot.targetHeight else displayConfig.height
+        val targetFps = if (isActive && snapshot.targetFps > 0) snapshot.targetFps else displayConfig.fps
+        val presetTag = if (displayConfig.preset == DisplayPreset.AUTO) "Auto" else displayConfig.shortResLabel
+        val modeTag = displayConfig.scalingMode.name
+
+        if (isStreamingNow) {
+            if (!showingPlayer) setPlayerVisible(true)
+            if (!wasStreaming) showOverlayTemporarily()
+            // Skip TextView churn while HUD is auto-hidden so SurfaceFlinger stays pure HW overlay
+            if (playerOverlay.visibility == View.VISIBLE) {
+                val res = if (snapshot.videoWidth > 0) "${snapshot.videoWidth}×${snapshot.videoHeight}" else "${targetW}×${targetH}"
+                playerOverlay.text = "$res  •  ${snapshot.fps} fps  •  ${hz} Hz  •  ${snapshot.kbps} kbps  •  $modeTag"
+            }
+        } else {
+            playerOverlay.removeCallbacks(hideOverlayRunnable)
+            playerOverlay.visibility = View.VISIBLE
+            playerOverlay.text = "Waiting for AirPlay stream (${targetW}×${targetH} @ ${targetFps}fps, $modeTag)… Press Back to return"
+        }
+
+        // Skip updating hidden home views during fullscreen streaming to avoid extra layouts
+        if (showingPlayer && isStreamingNow) return
+
         val badgeColor = when (snapshot.status) {
             ReceiverStatus.ADVERTISING -> "#38BDF8"
             ReceiverStatus.CONNECTED, ReceiverStatus.STREAMING -> "#34D399"
@@ -353,27 +485,24 @@ class MainActivity : Activity() {
 
         val errorLine = if (!snapshot.error.isNullOrBlank()) "\nError: ${snapshot.error}" else ""
         val clientLine = if (!snapshot.clientName.isNullOrBlank()) "  •  Client: ${snapshot.clientName}" else ""
-        val hz = snapshot.displayRefreshHz.coerceAtLeast(ReceiverSnapshot.MIN_TARGET_HZ)
-        val statsLine = if (snapshot.status == ReceiverStatus.STREAMING && snapshot.videoWidth > 0) {
-            "\nStream: ${snapshot.videoWidth}x${snapshot.videoHeight}  •  ${snapshot.fps} fps  •  ${hz} Hz  •  ${snapshot.kbps} kbps"
+        subtitleText.text = "Android TV AirPlay Receiver (API 19+ • ${targetW}×${targetH} @ ${targetFps}fps)"
+
+        val statsLine = if (isStreamingNow && snapshot.videoWidth > 0) {
+            "\nStream: ${snapshot.videoWidth}×${snapshot.videoHeight}  •  ${snapshot.fps} fps  •  ${hz} Hz  •  ${snapshot.kbps} kbps  •  $modeTag"
         } else {
             ""
         }
         statusDetail.text =
             "Name: ${snapshot.deviceName}  •  ID: ${snapshot.deviceId}$clientLine\n" +
-            "LAN IP: ${snapshot.ipAddress}  •  AirPlay/RAOP :${snapshot.airPlayPort}  •  Target: 1080p @ ${hz}Hz (min 60fps)" +
+            "LAN IP: ${snapshot.ipAddress}  •  AirPlay/RAOP :${snapshot.airPlayPort}  •  Display: $presetTag (${targetW}×${targetH} @ ${targetFps}fps, $modeTag)" +
             statsLine +
             errorLine
 
-        if (snapshot.status == ReceiverStatus.STREAMING) {
-            if (!showingPlayer) setPlayerVisible(true)
-            val res = if (snapshot.videoWidth > 0) "${snapshot.videoWidth}x${snapshot.videoHeight}" else "1080p"
-            playerOverlay.text = "$res  •  ${snapshot.fps} fps  •  ${hz} Hz  •  ${snapshot.kbps} kbps"
-        } else {
-            playerOverlay.text = "Waiting for AirPlay video stream (1080p @ ${hz}Hz)… Press Back to return"
-        }
-
         toggleButton.text = if (isActive) "Stop Receiver" else "Start Receiver"
+    }
+
+    companion object {
+        private const val OVERLAY_AUTO_HIDE_MS = 4_000L
     }
 
     private fun showRenameDialog() {
@@ -509,7 +638,292 @@ class MainActivity : Activity() {
         gotItBtn.requestFocus()
     }
 
-    private fun makeTvButton(label: String, primary: Boolean): Button {
+    private fun showDisplaySettingsDialog() {
+        var selectedPreset = ReceiverPrefs.getDisplayPreset(this)
+        var selectedFps = ReceiverPrefs.getTargetFps(this)
+        var selectedScaling = ReceiverPrefs.getScalingMode(this)
+        val (autoW, autoH) = ReceiverPrefs.getAutoDisplaySize(this)
+        val (rawW, rawH) = ReceiverPrefs.getRawDetectedDisplaySize(this)
+        val panelHz = ReceiverPrefs.getTargetRefreshRateHz(this)
+
+        val dialog = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(16), dp(22), dp(14))
+            background = roundedRect("#0F172A", "#38BDF8", dp(2), dp(14))
+        }
+
+        val heading = TextView(this).apply {
+            text = "Display Settings"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        card.addView(heading)
+
+        val detectedText = if (rawW != autoW || rawH != autoH) {
+            "Detected TV screen: ${rawW}×${rawH} (aligned ${autoW}×${autoH}) • ${panelHz}Hz panel"
+        } else {
+            "Detected TV screen: ${rawW}×${rawH} • ${panelHz}Hz panel"
+        }
+        val sub = TextView(this).apply {
+            text = detectedText
+            setTextColor(Color.parseColor("#38BDF8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        }
+        card.addView(sub, verticalParams(topDp = 2, bottomDp = 8))
+
+        val presetLabel = TextView(this).apply {
+            text = "Resolution (advertised to Mac / iPhone / iPad)"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        card.addView(presetLabel, verticalParams(bottomDp = 4))
+
+        val presetScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+        }
+        val presetList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val presetRows = mutableMapOf<DisplayPreset, LinearLayout>()
+        val presetChecks = mutableMapOf<DisplayPreset, TextView>()
+        var focusedInitialRow: View? = null
+
+        fun refreshPresetSelection() {
+            for (preset in DisplayPreset.values()) {
+                val active = preset == selectedPreset
+                val row = presetRows[preset] ?: continue
+                val check = presetChecks[preset] ?: continue
+                val states = StateListDrawable().apply {
+                    addState(
+                        intArrayOf(android.R.attr.state_focused),
+                        roundedRect(if (active) "#0C4A6E" else "#1E293B", "#FFFFFF", dp(2), dp(8))
+                    )
+                    addState(
+                        intArrayOf(android.R.attr.state_pressed),
+                        roundedRect(if (active) "#0C4A6E" else "#1E293B", "#FFFFFF", dp(2), dp(8))
+                    )
+                    addState(
+                        intArrayOf(),
+                        roundedRect(
+                            if (active) "#0C2D48" else "#111C33",
+                            if (active) "#38BDF8" else "#1E293B",
+                            if (active) dp(2) else dp(1),
+                            dp(8)
+                        )
+                    )
+                }
+                row.background = states
+                check.text = if (active) "●" else "○"
+                check.setTextColor(Color.parseColor(if (active) "#38BDF8" else "#475569"))
+            }
+        }
+
+        for (preset in DisplayPreset.values()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
+                isFocusableInTouchMode = false
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener {
+                    selectedPreset = preset
+                    refreshPresetSelection()
+                }
+            }
+
+            val check = TextView(this).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            row.addView(
+                check,
+                LinearLayout.LayoutParams(dp(22), LinearLayout.LayoutParams.WRAP_CONTENT)
+            )
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+            }
+            val titleText = if (preset == DisplayPreset.AUTO) {
+                "${preset.title}  —  ${autoW}×${autoH}"
+            } else {
+                preset.title
+            }
+            val titleView = TextView(this).apply {
+                text = titleText
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val descView = TextView(this).apply {
+                text = preset.subtitle
+                setTextColor(Color.parseColor("#94A3B8"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            }
+            textCol.addView(titleView)
+            textCol.addView(descView)
+            row.addView(
+                textCol,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+
+            presetRows[preset] = row
+            presetChecks[preset] = check
+            presetList.addView(row, verticalParams(bottomDp = 4))
+            if (preset == selectedPreset) focusedInitialRow = row
+        }
+        refreshPresetSelection()
+        presetScroll.addView(presetList)
+
+        card.addView(
+            presetScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        )
+
+        // Frame Rate + Scaling toggles row
+        val optionsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val fps60Btn = makeTvButton("60 fps", primary = false, compact = true)
+        val fps30Btn = makeTvButton("30 fps (Sharper)", primary = false, compact = true)
+        val fitBtn = makeTvButton("Fit (Aspect)", primary = false, compact = true)
+        val fillBtn = makeTvButton("Fill (Stretch)", primary = false, compact = true)
+
+        fun styleChip(btn: Button, selected: Boolean) {
+            val fill = if (selected) "#0C4A6E" else "#1E293B"
+            val stroke = if (selected) "#38BDF8" else "#334155"
+            val states = StateListDrawable().apply {
+                addState(
+                    intArrayOf(android.R.attr.state_focused),
+                    roundedRect("#38BDF8", "#FFFFFF", dp(2), dp(8))
+                )
+                addState(
+                    intArrayOf(android.R.attr.state_pressed),
+                    roundedRect("#38BDF8", "#FFFFFF", dp(2), dp(8))
+                )
+                addState(
+                    intArrayOf(),
+                    roundedRect(fill, stroke, if (selected) dp(2) else dp(1), dp(8))
+                )
+            }
+            btn.background = states
+            btn.setTextColor(
+                ColorStateList(
+                    arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+                    intArrayOf(Color.parseColor("#0B1120"), if (selected) Color.WHITE else Color.parseColor("#CBD5E1"))
+                )
+            )
+        }
+
+        fun refreshOptionChips() {
+            styleChip(fps60Btn, selectedFps == ReceiverSnapshot.FPS_60)
+            styleChip(fps30Btn, selectedFps == ReceiverSnapshot.FPS_30)
+            styleChip(fitBtn, selectedScaling == ScalingMode.FIT)
+            styleChip(fillBtn, selectedScaling == ScalingMode.FILL)
+        }
+
+        fps60Btn.setOnClickListener { selectedFps = ReceiverSnapshot.FPS_60; refreshOptionChips() }
+        fps30Btn.setOnClickListener { selectedFps = ReceiverSnapshot.FPS_30; refreshOptionChips() }
+        fitBtn.setOnClickListener { selectedScaling = ScalingMode.FIT; refreshOptionChips() }
+        fillBtn.setOnClickListener { selectedScaling = ScalingMode.FILL; refreshOptionChips() }
+        refreshOptionChips()
+
+        val fpsLabel = TextView(this).apply {
+            text = "FPS:"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val scaleLabel = TextView(this).apply {
+            text = "Scale:"
+            setTextColor(Color.parseColor("#94A3B8"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+
+        val chipGap = dp(8)
+        optionsRow.addView(fpsLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = chipGap })
+        optionsRow.addView(fps60Btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = chipGap })
+        optionsRow.addView(fps30Btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(18) })
+        optionsRow.addView(scaleLabel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = chipGap })
+        optionsRow.addView(fitBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = chipGap })
+        optionsRow.addView(fillBtn)
+        card.addView(optionsRow, verticalParams(topDp = 10, bottomDp = 4))
+
+        val actionHint = TextView(this).apply {
+            text = "If receiver is running, changing resolution/FPS restarts AirPlay. Reconnect from your Mac/iPhone."
+            setTextColor(Color.parseColor("#64748B"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        }
+        card.addView(actionHint, verticalParams(topDp = 4, bottomDp = 8))
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+        }
+        val cancelBtn = makeTvButton("Cancel", primary = false, compact = true).apply {
+            setOnClickListener { dialog.dismiss() }
+        }
+        val applyBtn = makeTvButton("Apply & Save", primary = true, compact = true).apply {
+            setOnClickListener {
+                val prevPreset = ReceiverPrefs.getDisplayPreset(this@MainActivity)
+                val prevFps = ReceiverPrefs.getTargetFps(this@MainActivity)
+                ReceiverPrefs.setDisplayPreset(this@MainActivity, selectedPreset)
+                ReceiverPrefs.setTargetFps(this@MainActivity, selectedFps)
+                ReceiverPrefs.setScalingMode(this@MainActivity, selectedScaling)
+
+                videoController?.setTargetFrameRate(selectedFps)
+                applySurfaceLayout()
+
+                val resolved = ReceiverPrefs.resolveDisplayConfig(this@MainActivity)
+                if (prevPreset != selectedPreset || prevFps != selectedFps) {
+                    ReceiverService.reload(this@MainActivity)
+                }
+                renderSnapshot(
+                    ReceiverService.currentSnapshot.copy(
+                        deviceName = ReceiverPrefs.getDeviceName(this@MainActivity),
+                        targetWidth = resolved.width,
+                        targetHeight = resolved.height,
+                        targetFps = resolved.fps,
+                        scalingMode = resolved.scalingMode
+                    )
+                )
+                dialog.dismiss()
+            }
+        }
+        actionRow.addView(cancelBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+        actionRow.addView(applyBtn)
+        card.addView(actionRow)
+
+        val dialogWidth = (resources.displayMetrics.widthPixels * 0.86f)
+            .toInt()
+            .coerceIn(dp(380), dp(880))
+        val dialogHeight = (resources.displayMetrics.heightPixels * 0.90f).toInt()
+        dialog.setContentView(card, LinearLayout.LayoutParams(dialogWidth, dialogHeight))
+        dialog.setCancelable(true)
+        dialog.setOnDismissListener {
+            if (!showingPlayer) {
+                displayButton.requestFocus()
+            }
+        }
+        dialog.show()
+        (focusedInitialRow ?: applyBtn).requestFocus()
+    }
+
+    private fun makeTvButton(label: String, primary: Boolean, compact: Boolean = false): Button {
         val normalBg = if (primary) "#0284C7" else "#1E293B"
         val focusedBg = if (primary) "#38BDF8" else "#334155"
         val normalStroke = if (primary) "#0EA5E9" else "#334155"
@@ -547,9 +961,13 @@ class MainActivity : Activity() {
             isFocusableInTouchMode = false
             background = states
             setTextColor(textColors)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 13.5f else 15f)
             typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(22), dp(12), dp(22), dp(12))
+            if (compact) {
+                setPadding(dp(16), dp(10), dp(16), dp(10))
+            } else {
+                setPadding(dp(22), dp(12), dp(22), dp(12))
+            }
         }
     }
 

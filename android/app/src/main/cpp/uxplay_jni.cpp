@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 
 #include <string>
@@ -176,9 +177,12 @@ static int cb_video_set_codec_and_size(void *cls,
     (void) cls;
     (void) x_offset;
     (void) y_offset;
+    // Boost mirror receive/decrypt thread to display priority (nice -4) on low-power TVs
+    setpriority(PRIO_PROCESS, 0, -4);
+
     int is_h265 = (codec == VIDEO_CODEC_H265) ? 1 : 0;
-    int w = width > 0 ? width : (width_source > 0 ? width_source : 1920);
-    int h = height > 0 ? height : (height_source > 0 ? height_source : 1080);
+    int w = width > 0 ? width : (width_source > 0 ? width_source : 1280);
+    int h = height > 0 ? height : (height_source > 0 ? height_source : 720);
     LOGI("Video codec=%s source=%ux%u display=%dx%d",
          is_h265 ? "H.265" : "H.264", width_source, height_source, w, h);
 
@@ -244,6 +248,7 @@ static void cb_video_process(void *cls, raop_ntp_t *ntp, video_decode_struct *da
         g_frame_count = 0;
         g_byte_count = 0;
         g_last_stats_ms = t;
+        LOGI("Video RX stats: %d fps, %d kbps", fps, kbps);
         if (g_mid_on_stats) {
             env->CallVoidMethod(g_bridge_obj, g_mid_on_stats, fps, kbps);
             if (env->ExceptionCheck()) env->ExceptionClear();
@@ -581,13 +586,14 @@ Java_com_myairreceiver_receiver_AirPlayNativeBridge_nativeStart(
         return -2;
     }
 
-    // Configure advertised display capability (standard 1920x1080 @ 60 Hz for AirPlay senders)
-    raop_set_plist(g_raop, "width", width > 0 ? width : 1920);
-    raop_set_plist(g_raop, "height", height > 0 ? height : 1080);
+    // Configure advertised display capability from user/auto display settings
+    raop_set_plist(g_raop, "width", width > 0 ? width : 1280);
+    raop_set_plist(g_raop, "height", height > 0 ? height : 720);
     raop_set_plist(g_raop, "refreshRate", fps > 0 ? fps : 60);
     raop_set_plist(g_raop, "maxFPS", fps > 0 ? fps : 60);
     raop_set_plist(g_raop, "overscanned", 0);
-    raop_set_plist(g_raop, "clientFPSdata", 1);
+    // Avoid spamming multi-line clientFPSdata XML plists to logd every second on low-RAM TVs
+    raop_set_plist(g_raop, "clientFPSdata", 0);
 
     unsigned short tcp_ports[2] = {7100, static_cast<unsigned short>(requested_port)};
     raop_set_tcp_ports(g_raop, tcp_ports);

@@ -7,7 +7,7 @@ import java.io.File
 /**
  * JNI bridge to the native UxPlay (GPLv3) AirPlay/RAOP core compiled with NDK r25c.
  *
- * Advertises 1920x1080 @ 60 Hz display capabilities to AirPlay senders and forwards
+ * Advertises the configured display resolution and frame rate to AirPlay senders and forwards
  * decrypted H.264/H.265 Annex-B access units to [VideoSurfaceController] via listeners.
  */
 class AirPlayNativeBridge(private val context: Context) {
@@ -32,9 +32,9 @@ class AirPlayNativeBridge(private val context: Context) {
         deviceName: String,
         deviceId: String,
         port: Int = ReceiverSnapshot.DEFAULT_AIRPLAY_PORT,
-        width: Int = 1920,
-        height: Int = 1080,
-        fps: Int = 60
+        width: Int = ReceiverSnapshot.DEFAULT_WIDTH,
+        height: Int = ReceiverSnapshot.DEFAULT_HEIGHT,
+        fps: Int = ReceiverSnapshot.MIN_TARGET_HZ
     ): Int {
         if (!libraryLoaded) {
             Log.e(TAG, "Native library myairreceiver_native failed to load: $loadError")

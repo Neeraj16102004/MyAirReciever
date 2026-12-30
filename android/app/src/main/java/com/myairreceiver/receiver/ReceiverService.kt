@@ -17,9 +17,10 @@ import android.util.Log
 import com.myairreceiver.MainActivity
 import com.myairreceiver.R
 import com.myairreceiver.player.AudioPlayerController
+import java.util.concurrent.Executors
 
 /**
- * Foreground service hosting the native UxPlay AirPlay server (1080p60 target),
+ * Foreground service hosting the native UxPlay AirPlay server,
  * API 19-safe MdnsService TXT advertisement, AirPlay audio playback, and WifiLock lifecycle.
  */
 class ReceiverService : Service() {
@@ -29,6 +30,7 @@ class ReceiverService : Service() {
     private lateinit var audioPlayer: AudioPlayerController
     private var wifiLock: WifiManager.WifiLock? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceExecutor = Executors.newSingleThreadExecutor()
 
     interface VideoListener {
         fun onVideoConfig(isH265: Boolean, width: Int, height: Int)
@@ -155,6 +157,7 @@ class ReceiverService : Service() {
 
     override fun onDestroy() {
         stopReceiver()
+        serviceExecutor.shutdown()
         super.onDestroy()
     }
 
@@ -174,6 +177,7 @@ class ReceiverService : Service() {
         }
 
         val targetHz = ReceiverPrefs.getTargetRefreshRateHz(this)
+        val displayConfig = ReceiverPrefs.resolveDisplayConfig(this)
         acquireWifiLock()
         updateSnapshot(
             ReceiverSnapshot(
@@ -181,44 +185,59 @@ class ReceiverService : Service() {
                 deviceName = deviceName,
                 deviceId = deviceId,
                 ipAddress = ReceiverPrefs.getPrimaryIpv4Address() ?: "Unavailable",
-                displayRefreshHz = targetHz
+                displayRefreshHz = targetHz,
+                targetWidth = displayConfig.width,
+                targetHeight = displayConfig.height,
+                targetFps = displayConfig.fps,
+                scalingMode = displayConfig.scalingMode
             )
         )
 
-        val port = airPlayBridge.start(
-            deviceName = deviceName,
-            deviceId = deviceId,
-            port = ReceiverSnapshot.DEFAULT_AIRPLAY_PORT,
-            width = ReceiverSnapshot.TARGET_WIDTH,
-            height = ReceiverSnapshot.TARGET_HEIGHT,
-            // AirPlay AppleTV3,2 senders cap mirroring at 60 fps and may throttle on non-60Hz values
-            fps = ReceiverSnapshot.MIN_TARGET_HZ
-        )
-        if (port < 0) {
-            Log.e(TAG, "Failed to start native UxPlay AirPlay server: code=$port")
-            updateSnapshot(
-                currentSnapshot.copy(
-                    status = ReceiverStatus.ERROR,
-                    error = "Native AirPlay server failed to start (code $port)"
-                )
+        serviceExecutor.execute {
+            mdnsService.stopAdvertising()
+            val port = airPlayBridge.start(
+                deviceName = deviceName,
+                deviceId = deviceId,
+                port = ReceiverSnapshot.DEFAULT_AIRPLAY_PORT,
+                width = displayConfig.width,
+                height = displayConfig.height,
+                // AirPlay AppleTV3,2 senders cap mirroring at 60 fps (30 fps reduces Wi-Fi load)
+                fps = displayConfig.fps
             )
+            if (port < 0) {
+                Log.e(TAG, "Failed to start native UxPlay AirPlay server: code=$port")
+                updateSnapshot(
+                    currentSnapshot.copy(
+                        status = ReceiverStatus.ERROR,
+                        error = "Native AirPlay server failed to start (code $port)"
+                    )
+                )
+            }
         }
     }
 
     private fun stopReceiver() {
-        mdnsService.stopAdvertising()
-        airPlayBridge.stop()
-        audioPlayer.release()
-        releaseWifiLock()
         videoListener?.onVideoReset()
+        val displayConfig = ReceiverPrefs.resolveDisplayConfig(this)
         updateSnapshot(
             ReceiverSnapshot(
                 status = ReceiverStatus.IDLE,
                 deviceName = ReceiverPrefs.getDeviceName(this),
                 deviceId = ReceiverPrefs.getOrCreateDeviceId(this),
-                ipAddress = ReceiverPrefs.getPrimaryIpv4Address() ?: "Unavailable"
+                ipAddress = ReceiverPrefs.getPrimaryIpv4Address() ?: "Unavailable",
+                displayRefreshHz = ReceiverPrefs.getTargetRefreshRateHz(this),
+                targetWidth = displayConfig.width,
+                targetHeight = displayConfig.height,
+                targetFps = displayConfig.fps,
+                scalingMode = displayConfig.scalingMode
             )
         )
+        serviceExecutor.execute {
+            mdnsService.stopAdvertising()
+            airPlayBridge.stop()
+            audioPlayer.release()
+            releaseWifiLock()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
